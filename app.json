@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Ruhani Souq",
+    "slug": "ruhani-souq",
+    "scheme": "ruhanisouq",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FAF8F5",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ruhanisouq.app"
+    },
+    "android": {
+      "package": "com.ruhanisouq.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Ruhani Souq to access your location to auto-fill your delivery address and pincode."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
