@@ -148,6 +148,7 @@ function mapCategory(productType, title) {
 }
 
 export function mapShopifyProductToCatalog(shopifyProduct, sortOrder = 0) {
+  const id = String(shopifyProduct?.handle || `shopify-${shopifyProduct?.id}`);
   const variants = Array.isArray(shopifyProduct?.variants)
     ? shopifyProduct.variants
     : [];
@@ -156,7 +157,13 @@ export function mapShopifyProductToCatalog(shopifyProduct, sortOrder = 0) {
   const compareAt = Math.round(
     Number(primaryVariant.compare_at_price || primaryVariant.price || 0)
   );
-  const originalPrice = compareAt > price ? compareAt : price;
+  let fallbackCompareAt = price;
+  if (id.includes('talbina') && !id.includes('combo') && price < 436) {
+    fallbackCompareAt = 436;
+  } else if (id.includes('golden-soap') && price === 420) {
+    fallbackCompareAt = 525;
+  }
+  const originalPrice = compareAt > price ? compareAt : fallbackCompareAt;
   const plainDesc = stripHtml(shopifyProduct?.body_html);
   const rawImageUrls = Array.isArray(shopifyProduct?.images)
     ? shopifyProduct.images.map((img) => img?.src).filter(Boolean)
@@ -166,22 +173,36 @@ export function mapShopifyProductToCatalog(shopifyProduct, sortOrder = 0) {
     new Set([...(imageUrl ? [imageUrl] : []), ...rawImageUrls])
   ).slice(0, 5);
 
+  const isSoap = id.includes('golden-soap');
+  const defaultIncludes = isSoap
+    ? [
+        '3x Handcrafted Golden Soap Bars (Pack of 3)',
+        'Raw Wild Honey & Kashmiri Saffron (Kesar)',
+        'Pure Olive Oil Base • No Harsh Chemicals',
+      ]
+    : [];
+  const defaultSubtitle = isSoap
+    ? 'Honey, Saffron & Olive Bath Bar (Pack of 3)'
+    : 'Authentic Ruhani Souq Essential';
+  const defaultDescription = isSoap
+    ? 'Handcrafted golden herbal soap (Pack of 3) made with pure honey, saffron, and olive oil for soft, radiant, naturally hydrated skin.'
+    : 'Crafted for daily Sunnah wellness from Ruhani Souq.';
+  const rawTag = String(shopifyProduct?.tags || '').split(',')[0]?.trim();
+
   return {
-    id: String(shopifyProduct?.handle || `shopify-${shopifyProduct?.id}`),
+    id,
     title: String(shopifyProduct?.title || 'Ruhani Souq Product'),
     subtitle:
-      String(shopifyProduct?.product_type || '').trim() ||
-      'Authentic Ruhani Souq Essential',
+      String(shopifyProduct?.product_type || '').trim() || defaultSubtitle,
     category: mapCategory(shopifyProduct?.product_type, shopifyProduct?.title),
     price,
     originalPrice,
-    badge: String(shopifyProduct?.tags || '').split(',')[0]?.trim() || 'Shopify',
+    badge: rawTag || (isSoap ? 'Handmade' : 'Shopify'),
     freeGift: null,
-    accentBg: '#F4F7F2',
-    icon: 'sparkles-outline',
-    includes: [],
-    description:
-      plainDesc || 'Crafted for daily Sunnah wellness from Ruhani Souq.',
+    accentBg: isSoap ? '#FDF5DB' : '#F4F7F2',
+    icon: isSoap ? 'sunny-outline' : 'sparkles-outline',
+    includes: defaultIncludes,
+    description: plainDesc || defaultDescription,
     imageUrl,
     images,
     shopifyProductId: shopifyProduct?.id ? String(shopifyProduct.id) : null,
@@ -222,6 +243,7 @@ export async function syncShopifyCatalogToDb() {
             description: item.description,
             imageUrl: item.imageUrl,
             images: item.images,
+            ...(item.includes.length > 0 ? { includes: item.includes } : {}),
             shopifyProductId: item.shopifyProductId,
             shopifyVariantId: item.shopifyVariantId,
             sortOrder: item.sortOrder,
@@ -232,7 +254,7 @@ export async function syncShopifyCatalogToDb() {
             freeGift: item.freeGift,
             accentBg: item.accentBg,
             icon: item.icon,
-            includes: item.includes,
+            ...(item.includes.length === 0 ? { includes: item.includes } : {}),
           },
         },
         upsert: true,

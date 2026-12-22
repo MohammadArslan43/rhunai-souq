@@ -135,6 +135,27 @@ export async function signOutFromFirebase(): Promise<void> {
   }
 }
 
+export async function restoreFirebaseBackendSession(): Promise<AuthResult> {
+  const auth = isFirebaseConfigured() ? getFirebaseAuth() : null;
+  if (!auth) {
+    return { ok: false };
+  }
+  try {
+    await auth.authStateReady();
+    if (!auth.currentUser) {
+      return { ok: false };
+    }
+    const idToken = await auth.currentUser.getIdToken();
+    return await exchangeFirebaseSession({
+      idToken,
+      fullName: auth.currentUser.displayName || undefined,
+      rememberMe: true,
+    });
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function signInWithCredentials(params: {
   identifier: string;
   password: string;

@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Alert } from 'react-native';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/services/api';
 
@@ -27,21 +28,30 @@ export type NewAddressInput = Omit<SavedAddress, 'id' | 'isDefault'> & {
   isDefault?: boolean;
 };
 
+export interface PrefsSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
 interface CustomerPrefsContextValue {
+  loading: boolean;
   wishlistIds: string[];
   wishlistCount: number;
   isWishlisted: (productId: string) => boolean;
-  toggleWishlist: (productId: string) => void;
-  removeFromWishlist: (productId: string) => void;
+  toggleWishlist: (productId: string) => Promise<PrefsSaveResult>;
+  removeFromWishlist: (productId: string) => Promise<PrefsSaveResult>;
   addresses: SavedAddress[];
   defaultAddress: SavedAddress | null;
-  addAddress: (input: NewAddressInput) => void;
-  updateAddress: (id: string, input: NewAddressInput) => void;
-  deleteAddress: (id: string) => void;
-  setDefaultAddress: (id: string) => void;
+  addAddress: (input: NewAddressInput) => Promise<PrefsSaveResult>;
+  updateAddress: (id: string, input: NewAddressInput) => Promise<PrefsSaveResult>;
+  deleteAddress: (id: string) => Promise<PrefsSaveResult>;
+  setDefaultAddress: (id: string) => Promise<PrefsSaveResult>;
+  refreshPrefs: () => Promise<void>;
 }
 
-const CustomerPrefsContext = createContext<CustomerPrefsContextValue | null>(null);
+const CustomerPrefsContext = createContext<CustomerPrefsContextValue | null>(
+  null
+);
 
 interface PrefsState {
   ownerToken: string | null;
@@ -55,15 +65,88 @@ export function CustomerPrefsProvider({
   children: React.ReactNode;
 }) {
   const { token } = useAuth();
+  const [loading, setLoading] = useState(false);
   const [state, setState] = useState<PrefsState>({
     ownerToken: null,
     wishlistIds: [],
     addresses: [],
   });
 
-  const hydratedTokenRef = useRef<string | null>(null);
-  const wishlistDirtyRef = useRef(false);
-  const addressesDirtyRef = useRef(false);
+  const stateRef = useRef<PrefsState>(state);
+  const tokenRef = useRef<string | null>(token);
+  const wishlistModifiedRef = useRef(false);
+  const addressesModifiedRef = useRef(false);
+  const wishlistQueueRef = useRef<Promise<PrefsSaveResult>>(
+    Promise.resolve({ ok: true })
+  );
+  const addressesQueueRef = useRef<Promise<PrefsSaveResult>>(
+    Promise.resolve({ ok: true })
+  );
+
+  const commitState = useCallback((next: PrefsState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const refreshPrefs = useCallback(async () => {
+    const activeToken = tokenRef.current;
+    if (!activeToken) {
+      return;
+    }
+
+    setLoading(true);
+    const res = await apiRequest<{
+      wishlistIds: string[];
+      addresses: SavedAddress[];
+    }>('/api/user-data', {
+      method: 'GET',
+      token: activeToken,
+    });
+
+    if (tokenRef.current !== activeToken) {
+      return;
+    }
+
+    setLoading(false);
+    if (!res.ok || !res.data) {
+      return;
+    }
+
+    const remoteWishlist = Array.isArray(res.data.wishlistIds)
+      ? res.data.wishlistIds
+      : [];
+    const remoteAddresses = Array.isArray(res.data.addresses)
+      ? res.data.addresses
+      : [];
+
+    const current =
+      stateRef.current.ownerToken === activeToken
+        ? stateRef.current
+        : { ownerToken: activeToken, wishlistIds: [], addresses: [] };
+
+    commitState({
+      ownerToken: activeToken,
+      wishlistIds: wishlistModifiedRef.current
+        ? current.wishlistIds
+        : remoteWishlist,
+      addresses: addressesModifiedRef.current
+        ? current.addresses
+        : remoteAddresses,
+    });
+  }, [commitState]);
+
+  useEffect(() => {
+    tokenRef.current = token;
+    wishlistModifiedRef.current = false;
+    addressesModifiedRef.current = false;
+
+    if (!token) {
+      stateRef.current = { ownerToken: null, wishlistIds: [], addresses: [] };
+      return;
+    }
+
+    void refreshPrefs();
+  }, [token, refreshPrefs]);
 
   const wishlistIds = useMemo(
     () => (token && state.ownerToken === token ? state.wishlistIds : []),
@@ -74,84 +157,161 @@ export function CustomerPrefsProvider({
     [token, state]
   );
 
-  useEffect(() => {
-    let active = true;
-
-    if (!token) {
-      hydratedTokenRef.current = null;
-      wishlistDirtyRef.current = false;
-      addressesDirtyRef.current = false;
-      return;
-    }
-
-    hydratedTokenRef.current = null;
-    wishlistDirtyRef.current = false;
-    addressesDirtyRef.current = false;
-
-    apiRequest<{
-      wishlistIds: string[];
-      addresses: SavedAddress[];
-    }>('/api/user-data', {
-      method: 'GET',
-      token,
-    }).then((res) => {
-      if (!active) return;
-      hydratedTokenRef.current = token;
-      if (res.ok && res.data) {
-        setState({
-          ownerToken: token,
-          wishlistIds: Array.isArray(res.data.wishlistIds)
-            ? res.data.wishlistIds
-            : [],
-          addresses: Array.isArray(res.data.addresses)
-            ? res.data.addresses
-            : [],
+  const persistWishlist = useCallback(
+    (
+      computeNext: (currentIds: string[]) => string[]
+    ): Promise<PrefsSaveResult> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken) {
+        return Promise.resolve({
+          ok: false,
+          error: 'Please sign in to save your wishlist.',
         });
-      } else {
-        setState({ ownerToken: token, wishlistIds: [], addresses: [] });
       }
-    });
 
-    return () => {
-      active = false;
-    };
-  }, [token]);
+      const prevState =
+        stateRef.current.ownerToken === activeToken
+          ? stateRef.current
+          : { ownerToken: activeToken, wishlistIds: [], addresses: [] };
+      const nextWishlist = computeNext(prevState.wishlistIds);
+      wishlistModifiedRef.current = true;
+      commitState({
+        ...prevState,
+        ownerToken: activeToken,
+        wishlistIds: nextWishlist,
+      });
 
-  useEffect(() => {
-    if (
-      !token ||
-      hydratedTokenRef.current !== token ||
-      state.ownerToken !== token ||
-      !wishlistDirtyRef.current
-    ) {
-      return;
-    }
-    wishlistDirtyRef.current = false;
+      const task = wishlistQueueRef.current.then(async (): Promise<PrefsSaveResult> => {
+        if (tokenRef.current !== activeToken) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        const res = await apiRequest<{ wishlistIds: string[] }>(
+          '/api/user-data/wishlist',
+          {
+            method: 'PUT',
+            token: activeToken,
+            body: { wishlistIds: nextWishlist },
+          }
+        );
 
-    apiRequest<{ wishlistIds: string[] }>('/api/user-data/wishlist', {
-      method: 'PUT',
-      token,
-      body: { wishlistIds: state.wishlistIds },
-    });
-  }, [state, token]);
+        if (tokenRef.current !== activeToken) {
+          return { ok: false, error: 'Session changed.' };
+        }
 
-  useEffect(() => {
-    if (
-      !token ||
-      hydratedTokenRef.current !== token ||
-      state.ownerToken !== token ||
-      !addressesDirtyRef.current
-    ) {
-      return;
-    }
-    addressesDirtyRef.current = false;
+        if (!res.ok) {
+          Alert.alert(
+            'Wishlist Sync Failed',
+            res.error || 'Could not save wishlist to backend.'
+          );
+          return { ok: false, error: res.error };
+        }
 
-    apiRequest<{ addresses: SavedAddress[] }>('/api/user-data/addresses', {
-      method: 'PUT',
-      token,
-      body: { addresses: state.addresses },
-    });
-  }, [state, token]);
+        if (Array.isArray(res.data?.wishlistIds)) {
+          const latest = stateRef.current;
+          if (
+            latest.ownerToken === activeToken &&
+            latest.wishlistIds === nextWishlist
+          ) {
+            commitState({
+              ...latest,
+              wishlistIds: res.data.wishlistIds,
+            });
+          }
+        }
+        return { ok: true };
+      });
+
+      wishlistQueueRef.current = task.catch(() => ({
+        ok: false,
+        error: 'Could not save wishlist to backend.',
+      }));
+      return task;
+    },
+    [commitState]
+  );
+
+  const persistAddresses = useCallback(
+    (
+      computeNext: (currentAddresses: SavedAddress[]) => SavedAddress[]
+    ): Promise<PrefsSaveResult> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken) {
+        return Promise.resolve({
+          ok: false,
+          error: 'Please sign in to save your addresses.',
+        });
+      }
+
+      const prevState =
+        stateRef.current.ownerToken === activeToken
+          ? stateRef.current
+          : { ownerToken: activeToken, wishlistIds: [], addresses: [] };
+      const prevAddresses = prevState.addresses;
+      const nextAddresses = computeNext(prevAddresses);
+      addressesModifiedRef.current = true;
+      commitState({
+        ...prevState,
+        ownerToken: activeToken,
+        addresses: nextAddresses,
+      });
+
+      const task = addressesQueueRef.current.then(async (): Promise<PrefsSaveResult> => {
+        if (tokenRef.current !== activeToken) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        const res = await apiRequest<{ addresses: SavedAddress[] }>(
+          '/api/user-data/addresses',
+          {
+            method: 'PUT',
+            token: activeToken,
+            body: { addresses: nextAddresses },
+          }
+        );
+
+        if (tokenRef.current !== activeToken) {
+          return { ok: false, error: 'Session changed.' };
+        }
+
+        if (!res.ok) {
+          const latest = stateRef.current;
+          if (
+            latest.ownerToken === activeToken &&
+            latest.addresses === nextAddresses
+          ) {
+            commitState({
+              ...latest,
+              addresses: prevAddresses,
+            });
+          }
+          return {
+            ok: false,
+            error: res.error || 'Could not save addresses to backend.',
+          };
+        }
+
+        if (Array.isArray(res.data?.addresses)) {
+          const latest = stateRef.current;
+          if (
+            latest.ownerToken === activeToken &&
+            latest.addresses === nextAddresses
+          ) {
+            commitState({
+              ...latest,
+              addresses: res.data.addresses,
+            });
+          }
+        }
+        return { ok: true };
+      });
+
+      addressesQueueRef.current = task.catch(() => ({
+        ok: false,
+        error: 'Could not save addresses to backend.',
+      }));
+      return task;
+    },
+    [commitState]
+  );
 
   const isWishlisted = useCallback(
     (productId: string) => wishlistIds.includes(productId),
@@ -159,82 +319,53 @@ export function CustomerPrefsProvider({
   );
 
   const toggleWishlist = useCallback(
-    (productId: string) => {
-      if (!token) return;
-      wishlistDirtyRef.current = true;
-      setState((prev) => {
-        const base = prev.ownerToken === token ? prev.wishlistIds : [];
-        const next = base.includes(productId)
+    (productId: string) =>
+      persistWishlist((base) =>
+        base.includes(productId)
           ? base.filter((id) => id !== productId)
-          : [productId, ...base];
-        return {
-          ownerToken: token,
-          wishlistIds: next,
-          addresses: prev.ownerToken === token ? prev.addresses : [],
-        };
-      });
-    },
-    [token]
+          : [productId, ...base]
+      ),
+    [persistWishlist]
   );
 
   const removeFromWishlist = useCallback(
-    (productId: string) => {
-      if (!token) return;
-      wishlistDirtyRef.current = true;
-      setState((prev) => ({
-        ownerToken: token,
-        wishlistIds:
-          prev.ownerToken === token
-            ? prev.wishlistIds.filter((id) => id !== productId)
-            : [],
-        addresses: prev.ownerToken === token ? prev.addresses : [],
-      }));
-    },
-    [token]
+    (productId: string) =>
+      persistWishlist((base) => base.filter((id) => id !== productId)),
+    [persistWishlist]
   );
 
   const addAddress = useCallback(
     (input: NewAddressInput) => {
-      if (!token) return;
       const newId = `addr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      addressesDirtyRef.current = true;
-      setState((prev) => {
-        const currentAddrs = prev.ownerToken === token ? prev.addresses : [];
+      return persistAddresses((currentAddrs) => {
         const makeDefault =
           Boolean(input.isDefault) || currentAddrs.length === 0;
         const base = makeDefault
           ? currentAddrs.map((a) => ({ ...a, isDefault: false }))
           : currentAddrs;
-        return {
-          ownerToken: token,
-          wishlistIds: prev.ownerToken === token ? prev.wishlistIds : [],
-          addresses: [
-            {
-              id: newId,
-              label: input.label,
-              fullName: input.fullName,
-              phone: input.phone,
-              street: input.street,
-              city: input.city,
-              pincode: input.pincode,
-              isDefault: makeDefault,
-            },
-            ...base,
-          ],
-        };
+        return [
+          {
+            id: newId,
+            label: input.label,
+            fullName: input.fullName,
+            phone: input.phone,
+            street: input.street,
+            city: input.city,
+            pincode: input.pincode,
+            isDefault: makeDefault,
+          },
+          ...base,
+        ];
       });
     },
-    [token]
+    [persistAddresses]
   );
 
   const updateAddress = useCallback(
-    (id: string, input: NewAddressInput) => {
-      if (!token) return;
-      addressesDirtyRef.current = true;
-      setState((prev) => {
-        const currentAddrs = prev.ownerToken === token ? prev.addresses : [];
+    (id: string, input: NewAddressInput) =>
+      persistAddresses((currentAddrs) => {
         const makeDefault = Boolean(input.isDefault);
-        const nextAddrs = currentAddrs.map((a) => {
+        return currentAddrs.map((a) => {
           if (a.id === id) {
             return {
               ...a,
@@ -249,50 +380,28 @@ export function CustomerPrefsProvider({
           }
           return makeDefault ? { ...a, isDefault: false } : a;
         });
-        return {
-          ownerToken: token,
-          wishlistIds: prev.ownerToken === token ? prev.wishlistIds : [],
-          addresses: nextAddrs,
-        };
-      });
-    },
-    [token]
+      }),
+    [persistAddresses]
   );
 
   const deleteAddress = useCallback(
-    (id: string) => {
-      if (!token) return;
-      addressesDirtyRef.current = true;
-      setState((prev) => {
-        const currentAddrs = prev.ownerToken === token ? prev.addresses : [];
+    (id: string) =>
+      persistAddresses((currentAddrs) => {
         const filtered = currentAddrs.filter((a) => a.id !== id);
         if (filtered.length > 0 && !filtered.some((a) => a.isDefault)) {
           filtered[0] = { ...filtered[0], isDefault: true };
         }
-        return {
-          ownerToken: token,
-          wishlistIds: prev.ownerToken === token ? prev.wishlistIds : [],
-          addresses: filtered,
-        };
-      });
-    },
-    [token]
+        return filtered;
+      }),
+    [persistAddresses]
   );
 
   const setDefaultAddress = useCallback(
-    (id: string) => {
-      if (!token) return;
-      addressesDirtyRef.current = true;
-      setState((prev) => ({
-        ownerToken: token,
-        wishlistIds: prev.ownerToken === token ? prev.wishlistIds : [],
-        addresses: (prev.ownerToken === token ? prev.addresses : []).map((a) => ({
-          ...a,
-          isDefault: a.id === id,
-        })),
-      }));
-    },
-    [token]
+    (id: string) =>
+      persistAddresses((currentAddrs) =>
+        currentAddrs.map((a) => ({ ...a, isDefault: a.id === id }))
+      ),
+    [persistAddresses]
   );
 
   const defaultAddress = useMemo(
@@ -303,6 +412,7 @@ export function CustomerPrefsProvider({
   return (
     <CustomerPrefsContext.Provider
       value={{
+        loading,
         wishlistIds,
         wishlistCount: wishlistIds.length,
         isWishlisted,
@@ -314,6 +424,7 @@ export function CustomerPrefsProvider({
         updateAddress,
         deleteAddress,
         setDefaultAddress,
+        refreshPrefs,
       }}
     >
       {children}

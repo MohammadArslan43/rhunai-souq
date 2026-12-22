@@ -7,7 +7,7 @@ import { useAppFonts } from '@/context/FontContext';
 import { Product } from '@/features/products/productService';
 import { useResponsive } from '@/hooks/useResponsive';
 import { useCustomerPrefs } from '@/store/CustomerPrefsContext';
-import { formatCurrency } from '@/utils/helpers';
+import { formatCurrency, getDiscountPercent } from '@/utils/helpers';
 
 interface ProductCardProps {
   product: Product;
@@ -24,6 +24,7 @@ export function ProductCard({
   const { scaleFont, isCompactPhone } = useResponsive();
   const { isWishlisted, toggleWishlist } = useCustomerPrefs();
   const saved = isWishlisted(product.id);
+  const discountPercent = getDiscountPercent(product.price, product.originalPrice);
   const imageSource =
     typeof product.image === 'string' ? { uri: product.image } : product.image;
 
@@ -195,7 +196,7 @@ export function ProductCard({
       </Text>
 
       <View style={styles.footer}>
-        <View>
+        <View style={styles.priceWrap}>
           <Text
             style={[
               styles.price,
@@ -208,17 +209,34 @@ export function ProductCard({
             {formatCurrency(product.price)}
           </Text>
           {product.originalPrice > product.price && (
-            <Text
-              style={[
-                styles.originalPrice,
-                {
-                  fontFamily: getFontFamily(fontsLoaded, 'sansRegular'),
-                  fontSize: scaleFont(11),
-                },
-              ]}
-            >
-              {formatCurrency(product.originalPrice)}
-            </Text>
+            <View style={styles.originalOffRow}>
+              <Text
+                style={[
+                  styles.originalPrice,
+                  {
+                    fontFamily: getFontFamily(fontsLoaded, 'sansRegular'),
+                    fontSize: scaleFont(11),
+                  },
+                ]}
+              >
+                {formatCurrency(product.originalPrice)}
+              </Text>
+              {discountPercent > 0 ? (
+                <View style={styles.offPill}>
+                  <Text
+                    style={[
+                      styles.offPillText,
+                      {
+                        fontFamily: getFontFamily(fontsLoaded, 'sansBold'),
+                        fontSize: scaleFont(9.5),
+                      },
+                    ]}
+                  >
+                    {discountPercent}% OFF
+                  </Text>
+                </View>
+              ) : null}
+            </View>
           )}
         </View>
 
@@ -411,6 +429,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
+  },
+  priceWrap: {
+    flex: 1,
+  },
+  originalOffRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 1,
   },
   price: {
     color: Colors.secondary,
@@ -418,6 +447,17 @@ const styles = StyleSheet.create({
   originalPrice: {
     color: Colors.textMuted,
     textDecorationLine: 'line-through',
+  },
+  offPill: {
+    backgroundColor: Colors.mintSurface,
+    borderWidth: 1,
+    borderColor: Colors.mintBorder,
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  offPillText: {
+    color: Colors.primary,
   },
   addBtn: {
     width: 34,

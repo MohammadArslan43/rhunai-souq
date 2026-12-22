@@ -5,7 +5,32 @@ import test from 'node:test';
 import { createApp } from '../backend/app.js';
 import { normalizePhone } from '../backend/controllers/authController.js';
 import { resetFirebaseCertCache } from '../backend/services/firebaseAuthService.js';
-import { resetShopifyTokenCache } from '../backend/services/shopifyService.js';
+import {
+  mapShopifyProductToCatalog,
+  resetShopifyTokenCache,
+} from '../backend/services/shopifyService.js';
+
+test('mapShopifyProductToCatalog falls back to MRP on Talbina and Golden Soap without compare_at_price', () => {
+  const talbina = mapShopifyProductToCatalog({
+    id: 123,
+    handle: 'ruhani-talbina-chocolate-sunnah-healthy-nutritious-breakfast',
+    title: 'Ruhani Talbina Chocolate',
+    variants: [{ id: 456, price: '349.00', compare_at_price: null }],
+    images: [],
+  });
+  assert.equal(talbina.price, 349);
+  assert.equal(talbina.originalPrice, 436);
+
+  const soap = mapShopifyProductToCatalog({
+    id: 124,
+    handle: 'ruhani-golden-soap-natural-care-pack-of-3',
+    title: 'Ruhani Golden Soap',
+    variants: [{ id: 457, price: '420.00', compare_at_price: null }],
+    images: [],
+  });
+  assert.equal(soap.price, 420);
+  assert.equal(soap.originalPrice, 525);
+});
 
 test('normalizePhone handles 10-digit and 0-prefixed numbers', () => {
   assert.equal(normalizePhone('9027247372'), '919027247372');
@@ -180,6 +205,25 @@ test('health, products, and Twilio Verify SMS OTP forgot-password flow work prop
       }),
     });
     assert.equal(putAddr.status, 200);
+
+    const badAddr = await originalFetch(`${base}/api/user-data/addresses`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        addresses: [
+          {
+            id: 'addr_bad',
+            label: 'Home',
+            fullName: 'Incomplete User',
+            phone: '',
+            street: 'Street only',
+            city: '',
+            pincode: '',
+          },
+        ],
+      }),
+    });
+    assert.equal(badAddr.status, 400);
 
     const userDataRes = await originalFetch(`${base}/api/user-data`, {
       headers: { Authorization: `Bearer ${loginJson.token}` },

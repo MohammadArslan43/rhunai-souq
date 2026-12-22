@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Alert } from 'react-native';
 import { useAuth } from '@/context/AuthContext';
 import { attachLocalImage, Product } from '@/features/products/productService';
 import { apiRequest } from '@/services/api';
@@ -36,32 +37,36 @@ interface CartState {
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { token } = useAuth();
   const [state, setState] = useState<CartState>({ ownerToken: null, items: [] });
-  const hydratedTokenRef = useRef<string | null>(null);
-  const dirtyRef = useRef(false);
 
-  const items = useMemo(
-    () => (token && state.ownerToken === token ? state.items : []),
-    [token, state]
-  );
+  const stateRef = useRef<CartState>(state);
+  const tokenRef = useRef<string | null>(token);
+  const cartModifiedRef = useRef(false);
+  const cartQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const commitState = useCallback((next: CartState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
 
   useEffect(() => {
+    tokenRef.current = token;
+    cartModifiedRef.current = false;
     let active = true;
 
     if (!token) {
-      hydratedTokenRef.current = null;
-      dirtyRef.current = false;
-      return;
+      stateRef.current = { ownerToken: null, items: [] };
+      return () => {
+        active = false;
+      };
     }
-
-    hydratedTokenRef.current = null;
-    dirtyRef.current = false;
 
     apiRequest<{ cart: CartItem[] }>('/api/user-data', {
       method: 'GET',
       token,
     }).then((res) => {
-      if (!active) return;
-      hydratedTokenRef.current = token;
+      if (!active || tokenRef.current !== token) return;
+      if (cartModifiedRef.current) return;
+
       const hydrated =
         res.ok && Array.isArray(res.data?.cart)
           ? res.data.cart.map((entry) => ({
@@ -69,43 +74,77 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               quantity: entry.quantity,
             }))
           : [];
-      setState({ ownerToken: token, items: hydrated });
+      commitState({ ownerToken: token, items: hydrated });
     });
 
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, commitState]);
 
-  useEffect(() => {
-    if (
-      !token ||
-      hydratedTokenRef.current !== token ||
-      state.ownerToken !== token ||
-      !dirtyRef.current
-    ) {
-      return;
-    }
-    dirtyRef.current = false;
+  const items = useMemo(
+    () => (token && state.ownerToken === token ? state.items : []),
+    [token, state]
+  );
 
-    const payloadItems = state.items.map((i) => ({
-      productId: i.product.id,
-      quantity: i.quantity,
-    }));
+  const persistCart = useCallback(
+    (computeNext: (base: CartItem[]) => CartItem[]) => {
+      const activeToken = tokenRef.current;
+      if (!activeToken) return;
 
-    apiRequest<{ cart: CartItem[] }>('/api/user-data/cart', {
-      method: 'PUT',
-      token,
-      body: { items: payloadItems },
-    });
-  }, [state, token]);
+      const prevItems =
+        stateRef.current.ownerToken === activeToken ? stateRef.current.items : [];
+      const nextItems = computeNext(prevItems);
+      cartModifiedRef.current = true;
+      commitState({ ownerToken: activeToken, items: nextItems });
+
+      const payloadItems = nextItems.map((i) => ({
+        productId: i.product.id,
+        quantity: i.quantity,
+      }));
+
+      cartQueueRef.current = cartQueueRef.current
+        .then(async () => {
+          if (tokenRef.current !== activeToken) return;
+          const res = await apiRequest<{ cart: CartItem[] }>(
+            '/api/user-data/cart',
+            {
+              method: 'PUT',
+              token: activeToken,
+              body: { items: payloadItems },
+            }
+          );
+          if (tokenRef.current !== activeToken) return;
+
+          if (!res.ok) {
+            Alert.alert(
+              'Cart Sync Failed',
+              res.error || 'Could not save cart to backend.'
+            );
+            return;
+          }
+
+          if (Array.isArray(res.data?.cart)) {
+            const latest = stateRef.current;
+            if (latest.ownerToken === activeToken && latest.items === nextItems) {
+              commitState({
+                ownerToken: activeToken,
+                items: res.data.cart.map((entry) => ({
+                  product: attachLocalImage(entry.product),
+                  quantity: entry.quantity,
+                })),
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    },
+    [commitState]
+  );
 
   const addItem = useCallback(
     (product: Product, qty: number = 1) => {
-      if (!token) return;
-      dirtyRef.current = true;
-      setState((prev) => {
-        const base = prev.ownerToken === token ? prev.items : [];
+      persistCart((base) => {
         const idx = base.findIndex((i) => i.product.id === product.id);
         if (idx !== -1) {
           const next = [...base];
@@ -113,55 +152,37 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             ...next[idx],
             quantity: next[idx].quantity + qty,
           };
-          return { ownerToken: token, items: next };
+          return next;
         }
-        return {
-          ownerToken: token,
-          items: [...base, { product: attachLocalImage(product), quantity: qty }],
-        };
+        return [...base, { product: attachLocalImage(product), quantity: qty }];
       });
     },
-    [token]
+    [persistCart]
   );
 
   const updateQuantity = useCallback(
     (productId: string, quantity: number) => {
-      if (!token) return;
-      dirtyRef.current = true;
-      setState((prev) => {
-        const base = prev.ownerToken === token ? prev.items : [];
-        const next =
-          quantity <= 0
-            ? base.filter((i) => i.product.id !== productId)
-            : base.map((i) =>
-                i.product.id === productId ? { ...i, quantity } : i
-              );
-        return { ownerToken: token, items: next };
-      });
+      persistCart((base) =>
+        quantity <= 0
+          ? base.filter((i) => i.product.id !== productId)
+          : base.map((i) =>
+              i.product.id === productId ? { ...i, quantity } : i
+            )
+      );
     },
-    [token]
+    [persistCart]
   );
 
   const removeItem = useCallback(
     (productId: string) => {
-      if (!token) return;
-      dirtyRef.current = true;
-      setState((prev) => ({
-        ownerToken: token,
-        items:
-          prev.ownerToken === token
-            ? prev.items.filter((i) => i.product.id !== productId)
-            : [],
-      }));
+      persistCart((base) => base.filter((i) => i.product.id !== productId));
     },
-    [token]
+    [persistCart]
   );
 
   const clearCart = useCallback(() => {
-    if (!token) return;
-    dirtyRef.current = true;
-    setState({ ownerToken: token, items: [] });
-  }, [token]);
+    persistCart(() => []);
+  }, [persistCart]);
 
   const itemCount = useMemo(
     () => items.reduce((sum, item) => sum + item.quantity, 0),

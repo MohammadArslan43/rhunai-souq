@@ -106,6 +106,9 @@ export async function updateCart(req, res) {
     const catalogMap = await getCatalogMap();
     const sanitized = sanitizeCartPayload(req.body?.items, catalogMap);
     const saved = await saveUserCart(req.userId, sanitized);
+    if (saved === null) {
+      return res.status(404).json({ ok: false, error: 'User not found.' });
+    }
     return res.status(200).json({
       ok: true,
       cart: hydrateCart(saved, catalogMap),
@@ -123,6 +126,9 @@ export async function updateWishlist(req, res) {
     const catalogMap = await getCatalogMap();
     const sanitized = sanitizeWishlistPayload(req.body?.wishlistIds, catalogMap);
     const saved = await saveUserWishlist(req.userId, sanitized);
+    if (saved === null) {
+      return res.status(404).json({ ok: false, error: 'User not found.' });
+    }
     return res.status(200).json({
       ok: true,
       wishlistIds: saved,
@@ -137,8 +143,21 @@ export async function updateWishlist(req, res) {
 
 export async function updateAddresses(req, res) {
   try {
-    const sanitized = sanitizeAddressesPayload(req.body?.addresses);
+    const rawAddresses = Array.isArray(req.body?.addresses)
+      ? req.body.addresses
+      : [];
+    const sanitized = sanitizeAddressesPayload(rawAddresses);
+    if (rawAddresses.length > 0 && sanitized.length !== rawAddresses.length) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Every address must include fullName, phone, street, city, and pincode.',
+      });
+    }
     const saved = await saveUserAddresses(req.userId, sanitized);
+    if (saved === null) {
+      return res.status(404).json({ ok: false, error: 'User not found.' });
+    }
     return res.status(200).json({
       ok: true,
       addresses: saved,

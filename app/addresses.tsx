@@ -33,6 +33,7 @@ export default function AddressesScreen() {
   const fontsLoaded = useAppFonts();
   const { user } = useAuth();
   const {
+    loading: prefsLoading,
     addresses,
     addAddress,
     updateAddress,
@@ -40,7 +41,8 @@ export default function AddressesScreen() {
     setDefaultAddress,
   } = useCustomerPrefs();
 
-  const [showForm, setShowForm] = useState(addresses.length === 0);
+  const [formOpen, setFormOpen] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [label, setLabel] = useState<AddressLabel>('Home');
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -51,6 +53,8 @@ export default function AddressesScreen() {
   const [locationEnabled, setLocationEnabled] = useState(false);
   const [locating, setLocating] = useState(false);
   const [detectedSummary, setDetectedSummary] = useState<string | null>(null);
+
+  const showForm = formOpen ?? (!prefsLoading && addresses.length === 0);
 
   const resetForm = () => {
     setEditingId(null);
@@ -90,7 +94,7 @@ export default function AddressesScreen() {
     setCity(result.address.city);
     setPincode(result.address.pincode);
     setDetectedSummary(result.address.formattedSummary);
-    setShowForm(true);
+    setFormOpen(true);
   };
 
   const handleLocationToggle = (nextValue: boolean) => {
@@ -110,7 +114,7 @@ export default function AddressesScreen() {
 
   const openAddForm = () => {
     resetForm();
-    setShowForm(true);
+    setFormOpen(true);
   };
 
   const openEditForm = (addr: SavedAddress) => {
@@ -121,10 +125,10 @@ export default function AddressesScreen() {
     setStreet(addr.street);
     setCity(addr.city);
     setPincode(addr.pincode);
-    setShowForm(true);
+    setFormOpen(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (fullName.trim().length < 2) {
       Alert.alert('Invalid Name', 'Please enter a valid recipient name.');
       return;
@@ -159,13 +163,21 @@ export default function AddressesScreen() {
       isDefault: editingId ? undefined : addresses.length === 0,
     };
 
-    if (editingId) {
-      updateAddress(editingId, payload);
-    } else {
-      addAddress(payload);
+    setSaving(true);
+    const res = editingId
+      ? await updateAddress(editingId, payload)
+      : await addAddress(payload);
+    setSaving(false);
+
+    if (!res.ok) {
+      Alert.alert(
+        'Could Not Save Address',
+        res.error || 'Please check your connection and try again.'
+      );
+      return;
     }
 
-    setShowForm(false);
+    setFormOpen(false);
     resetForm();
   };
 
@@ -178,7 +190,15 @@ export default function AddressesScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => deleteAddress(addr.id),
+          onPress: async () => {
+            const res = await deleteAddress(addr.id);
+            if (!res.ok) {
+              Alert.alert(
+                'Delete Failed',
+                res.error || 'Could not remove address from backend.'
+              );
+            }
+          },
         },
       ]
     );
@@ -307,7 +327,7 @@ export default function AddressesScreen() {
                 {editingId ? 'Edit Address' : 'New Delivery Address'}
               </Text>
               {addresses.length > 0 ? (
-                <Pressable onPress={() => setShowForm(false)} hitSlop={8}>
+                <Pressable onPress={() => setFormOpen(false)} hitSlop={8}>
                   <Ionicons name="close" size={22} color={Colors.textSecondary} />
                 </Pressable>
               ) : null}
@@ -387,6 +407,7 @@ export default function AddressesScreen() {
             <Button
               label={editingId ? 'Update Address' : 'Save Address'}
               icon="checkmark"
+              loading={saving}
               onPress={handleSave}
             />
           </View>
@@ -503,7 +524,15 @@ export default function AddressesScreen() {
 
               {!addr.isDefault ? (
                 <Pressable
-                  onPress={() => setDefaultAddress(addr.id)}
+                  onPress={async () => {
+                    const res = await setDefaultAddress(addr.id);
+                    if (!res.ok) {
+                      Alert.alert(
+                        'Update Failed',
+                        res.error || 'Could not update default address in backend.'
+                      );
+                    }
+                  }}
                   style={styles.setDefaultBtn}
                 >
                   <Text

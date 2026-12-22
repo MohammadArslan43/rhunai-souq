@@ -4,6 +4,16 @@ export function formatCurrency(amount: number): string {
   return `${AppConfig.currencySymbol}${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
+export function getDiscountPercent(
+  price: number,
+  originalPrice?: number | null
+): number {
+  if (!originalPrice || originalPrice <= price || price <= 0) {
+    return 0;
+  }
+  return Math.round(((originalPrice - price) / originalPrice) * 100);
+}
+
 export function formatShortDate(iso?: string | null): string {
   if (!iso) return 'Just now';
   const d = new Date(iso);

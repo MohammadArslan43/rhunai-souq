@@ -4,6 +4,7 @@ import {
   clearAuthSession,
   fetchCurrentUser,
   getStoredToken,
+  restoreFirebaseBackendSession,
   saveAuthSession,
   signOutFromFirebase,
 } from '@/features/auth/authService';
@@ -30,21 +31,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const storedToken = await getStoredToken();
       if (!active) return;
 
-      if (!storedToken) {
-        setInitializing(false);
-        return;
+      if (storedToken) {
+        let result = await fetchCurrentUser(storedToken);
+        if (!active) return;
+
+        // If backend was waking up or network had a brief blip, retry once before giving up.
+        if (!result.user && !result.unauthorized) {
+          await new Promise((r) => setTimeout(r, 1200));
+          if (!active) return;
+          result = await fetchCurrentUser(storedToken);
+          if (!active) return;
+        }
+
+        if (result.user) {
+          setToken(storedToken);
+          setUser(result.user);
+          setInitializing(false);
+          return;
+        }
+
+        if (!result.unauthorized) {
+          // Keep the stored token when offline/unreachable instead of wiping session.
+          setToken(storedToken);
+          setInitializing(false);
+          return;
+        }
       }
 
-      const { user: liveUser, unauthorized } = await fetchCurrentUser(storedToken);
+      // If no backend token or token returned 401, try restoring via persisted Firebase Auth session.
+      const restored = await restoreFirebaseBackendSession();
       if (!active) return;
 
-      if (unauthorized || !liveUser) {
+      if (restored.ok && restored.token && restored.user) {
+        await saveAuthSession(restored.token);
+        setToken(restored.token);
+        setUser(restored.user);
+      } else {
         await clearAuthSession();
         setToken(null);
         setUser(null);
-      } else {
-        setToken(storedToken);
-        setUser(liveUser);
       }
       setInitializing(false);
     })();

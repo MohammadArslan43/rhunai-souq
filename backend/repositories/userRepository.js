@@ -691,12 +691,13 @@ export async function saveUserCart(userId, cartItems) {
     )
       .select('cart')
       .lean();
-    return Array.isArray(updated?.cart) ? updated.cart : [];
+    if (!updated) return null;
+    return Array.isArray(updated.cart) ? updated.cart : [];
   }
 
   const users = await readLocalArray(USERS_FILE);
   const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) return [];
+  if (idx === -1) return null;
   users[idx].cart = cartItems;
   users[idx].updatedAt = new Date().toISOString();
   await writeLocalArray(USERS_FILE, users);
@@ -712,12 +713,13 @@ export async function saveUserWishlist(userId, wishlistIds) {
     )
       .select('wishlistIds')
       .lean();
-    return Array.isArray(updated?.wishlistIds) ? updated.wishlistIds : [];
+    if (!updated) return null;
+    return Array.isArray(updated.wishlistIds) ? updated.wishlistIds : [];
   }
 
   const users = await readLocalArray(USERS_FILE);
   const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) return [];
+  if (idx === -1) return null;
   users[idx].wishlistIds = wishlistIds;
   users[idx].updatedAt = new Date().toISOString();
   await writeLocalArray(USERS_FILE, users);
@@ -733,12 +735,13 @@ export async function saveUserAddresses(userId, addresses) {
     )
       .select('addresses')
       .lean();
-    return Array.isArray(updated?.addresses) ? updated.addresses : [];
+    if (!updated) return null;
+    return Array.isArray(updated.addresses) ? updated.addresses : [];
   }
 
   const users = await readLocalArray(USERS_FILE);
   const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) return [];
+  if (idx === -1) return null;
   users[idx].addresses = addresses;
   users[idx].updatedAt = new Date().toISOString();
   await writeLocalArray(USERS_FILE, users);

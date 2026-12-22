@@ -19,7 +19,7 @@ import {
 import { useResponsive } from '@/hooks/useResponsive';
 import { useCart } from '@/store/CartContext';
 import { useCustomerPrefs } from '@/store/CustomerPrefsContext';
-import { formatCurrency, formatShortDate } from '@/utils/helpers';
+import { formatCurrency, formatShortDate, getDiscountPercent } from '@/utils/helpers';
 
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -85,6 +85,7 @@ export default function ProductDetailScreen() {
         ? [imageSource]
         : [];
   const saved = isWishlisted(product.id);
+  const discountPercent = getDiscountPercent(product.price, product.originalPrice);
 
   const handleAddAndViewCart = () => {
     addItem(product, 1);
@@ -173,6 +174,18 @@ export default function ProductDetailScreen() {
             >
               {formatCurrency(product.originalPrice)}
             </Text>
+          )}
+          {discountPercent > 0 && (
+            <View style={styles.offPill}>
+              <Text
+                style={[
+                  styles.offPillText,
+                  { fontFamily: getFontFamily(fontsLoaded, 'sansBold') },
+                ]}
+              >
+                {discountPercent}% OFF
+              </Text>
+            </View>
           )}
         </View>
 
@@ -363,6 +376,18 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontSize: 16,
     textDecorationLine: 'line-through',
+  },
+  offPill: {
+    backgroundColor: Colors.mintSurface,
+    borderWidth: 1,
+    borderColor: Colors.mintBorder,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  offPillText: {
+    color: Colors.primary,
+    fontSize: 12.5,
   },
   descCard: {
     backgroundColor: Colors.surface,
